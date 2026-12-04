@@ -8,6 +8,7 @@ import android.view.View
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.widget.doAfterTextChanged
 import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -86,7 +87,7 @@ class AuthenticatorActivity : AppCompatActivity() {
 
             override fun onSwiped(viewHolder: RecyclerView.ViewHolder, direction: Int) = Unit
 
-            override fun isLongPressDragEnabled(): Boolean = true
+            override fun isLongPressDragEnabled(): Boolean = !adapter.isFiltered()
 
             override fun onSelectedChanged(viewHolder: RecyclerView.ViewHolder?, actionState: Int) {
                 super.onSelectedChanged(viewHolder, actionState)
@@ -123,6 +124,10 @@ class AuthenticatorActivity : AppCompatActivity() {
 
         binding.backButton.setOnClickListener { finish() }
         binding.scanButton.setOnClickListener { openScanner() }
+        binding.searchInput.doAfterTextChanged { text ->
+            adapter.setQuery(text?.toString().orEmpty())
+            updateEmptyState()
+        }
     }
 
     override fun onStart() {
@@ -188,18 +193,24 @@ class AuthenticatorActivity : AppCompatActivity() {
 
     private fun showAccounts(accounts: List<OtpAccount>) {
         adapter.submitAccounts(accounts)
-        binding.emptyState.visibility = if (accounts.isEmpty()) View.VISIBLE else View.GONE
-        if (accounts.isEmpty()) {
-            binding.emptyState.setText(
-                if (HostConnection.currentState().connected) {
-                    R.string.authenticator_empty
-                } else {
-                    R.string.authenticator_offline_empty
-                }
-            )
-        }
+        updateEmptyState()
         lastPeriodBucket = System.currentTimeMillis() / 1000L / TotpCodes.PERIOD_SECONDS
         adapter.updateTimer(TotpCodes.millisRemaining())
+    }
+
+    /** Empty state covers three cases: no accounts, no accounts while offline, and no search hits. */
+    private fun updateEmptyState() {
+        val visible = adapter.itemCount
+        binding.emptyState.visibility = if (visible == 0) View.VISIBLE else View.GONE
+        if (visible != 0) return
+        binding.emptyState.setText(
+            when {
+                adapter.isFiltered() && adapter.totalCount() > 0 ->
+                    R.string.authenticator_no_matches
+                HostConnection.currentState().connected -> R.string.authenticator_empty
+                else -> R.string.authenticator_offline_empty
+            }
+        )
     }
 
     private fun persistOrder() {

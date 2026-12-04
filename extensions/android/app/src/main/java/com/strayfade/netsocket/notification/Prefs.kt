@@ -80,6 +80,11 @@ class Prefs(context: Context) {
         get() = prefs.getBoolean(KEY_AUTO_OPEN_PANEL, false)
         set(value) = prefs.edit { putBoolean(KEY_AUTO_OPEN_PANEL, value) }
 
+    /** When true, launching the app opens the Authenticator instead of the text chat. */
+    var authenticatorDefault: Boolean
+        get() = prefs.getBoolean(KEY_AUTHENTICATOR_DEFAULT, false)
+        set(value) = prefs.edit { putBoolean(KEY_AUTHENTICATOR_DEFAULT, value) }
+
     /**
      * Silent overnight self-updates. When true, a nightly job checks the
      * host for a newer APK and installs it while on unmetered Wi-Fi.
@@ -167,6 +172,7 @@ class Prefs(context: Context) {
         const val KEY_FORWARDING_ENABLED = "forwarding_enabled"
         const val KEY_VOICE_MODE_DEFAULT = "voice_mode_default"
         const val KEY_AUTO_OPEN_PANEL = "auto_open_panel"
+        const val KEY_AUTHENTICATOR_DEFAULT = "authenticator_default"
         const val KEY_AUTO_UPDATE = "auto_update_enabled"
         const val KEY_SEND_CLIPBOARD = "send_clipboard"
         const val KEY_RECEIVE_CLIPBOARD = "receive_clipboard"

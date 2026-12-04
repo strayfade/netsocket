@@ -23,6 +23,7 @@ class GeneralSettingsActivity : AppCompatActivity() {
         binding.voiceDefaultSwitch.isChecked = prefs.voiceModeDefault
         binding.autoUpdateSwitch.isChecked = prefs.autoUpdateEnabled
         binding.autoOpenPanelSwitch.isChecked = prefs.autoOpenPanel
+        binding.authenticatorDefaultSwitch.isChecked = prefs.authenticatorDefault
         binding.sendClipboardSwitch.isChecked = prefs.sendClipboard
         binding.receiveClipboardSwitch.isChecked = prefs.receiveClipboard
         binding.deviceNameInput.setText(prefs.deviceName)
@@ -56,6 +57,7 @@ class GeneralSettingsActivity : AppCompatActivity() {
         prefs.voiceModeDefault = binding.voiceDefaultSwitch.isChecked
         prefs.autoUpdateEnabled = binding.autoUpdateSwitch.isChecked
         prefs.autoOpenPanel = binding.autoOpenPanelSwitch.isChecked
+        prefs.authenticatorDefault = binding.authenticatorDefaultSwitch.isChecked
         prefs.sendClipboard = binding.sendClipboardSwitch.isChecked
         prefs.receiveClipboard = binding.receiveClipboardSwitch.isChecked
         ClipboardBridge.syncWatch(this)

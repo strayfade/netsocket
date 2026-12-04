@@ -10,24 +10,63 @@ class OtpAccountAdapter(
     private val onClick: (OtpAccount) -> Unit,
 ) : RecyclerView.Adapter<OtpAccountAdapter.Holder>() {
 
+    /** Every account, in the user's order. Reordering and persistence work on this list. */
+    private val allItems = mutableListOf<OtpAccount>()
+
+    /** Accounts currently visible; equal to [allItems] when no search filter is active. */
     private val items = mutableListOf<OtpAccount>()
+
+    private var query: String = ""
     private var millisRemaining: Int = TotpCodes.PERIOD_MILLIS
     private var recyclerView: RecyclerView? = null
 
-    fun currentItems(): List<OtpAccount> = items.toList()
+    /** Full ordered list, ignoring any active search filter. */
+    fun currentItems(): List<OtpAccount> = allItems.toList()
+
+    fun totalCount(): Int = allItems.size
+
+    fun isFiltered(): Boolean = query.isNotEmpty()
 
     fun submitAccounts(accounts: List<OtpAccount>) {
+        allItems.clear()
+        allItems.addAll(accounts)
+        applyFilter()
+    }
+
+    /** Filter by issuer, account name, or key. Blank shows everything. */
+    fun setQuery(raw: String) {
+        val normalized = raw.trim()
+        if (normalized == query) return
+        query = normalized
+        applyFilter()
+    }
+
+    private fun applyFilter() {
         items.clear()
-        items.addAll(accounts)
+        if (query.isEmpty()) {
+            items.addAll(allItems)
+        } else {
+            items.addAll(allItems.filter { matches(it, query) })
+        }
         notifyDataSetChanged()
     }
 
+    private fun matches(account: OtpAccount, needle: String): Boolean {
+        return account.issuer.contains(needle, ignoreCase = true) ||
+            account.account.contains(needle, ignoreCase = true) ||
+            account.key.contains(needle, ignoreCase = true) ||
+            account.displayName.contains(needle, ignoreCase = true)
+    }
+
     fun moveItem(from: Int, to: Int): Boolean {
+        if (isFiltered()) return false
         if (from == to || from !in items.indices || to !in items.indices) {
             return false
         }
         val item = items.removeAt(from)
         items.add(to, item)
+        allItems.clear()
+        allItems.addAll(items)
         notifyItemMoved(from, to)
         return true
     }
