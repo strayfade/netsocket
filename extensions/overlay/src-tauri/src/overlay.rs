@@ -1,5 +1,7 @@
 use parking_lot::Mutex;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tauri::window::{Color, Effect, EffectsBuilder};
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
 
 use crate::config::HIDE_ANIMATION_MS;
@@ -7,6 +9,10 @@ use crate::platform::{
     capture_previous_focus, configure_overlay_occlusion_bypass, restore_previous_focus,
 };
 use crate::settings_store::SettingsHandle;
+
+/// Acrylic tint alpha at rest; low enough to dim gently without hiding the desktop.
+const BACKDROP_ACRYLIC_ALPHA: u8 = 32;
+const BACKDROP_FRAME_MS: u64 = 16;
 
 pub struct OverlayState {
     pub overlay_visible: bool,
@@ -22,6 +28,10 @@ pub struct OverlayState {
     pub escape_dismiss_armed: bool,
     /// Bumped on each show/hide request so stale delayed hides can abort.
     pub visibility_generation: u64,
+    /// Current native acrylic backdrop tint alpha.
+    pub backdrop_alpha: u8,
+    /// Bumped on each backdrop animation so stale frames can abort.
+    pub backdrop_generation: u64,
 }
 
 impl Default for OverlayState {
@@ -38,6 +48,8 @@ impl Default for OverlayState {
             hotkey_suppress_until: 0,
             escape_dismiss_armed: false,
             visibility_generation: 0,
+            backdrop_alpha: 0,
+            backdrop_generation: 0,
         }
     }
 }
@@ -60,6 +72,87 @@ impl OverlayHandle {
 
 pub fn main_window(app: &AppHandle) -> Option<WebviewWindow> {
     app.get_webview_window("main")
+}
+
+fn apply_backdrop_alpha(window: &WebviewWindow, alpha: u8) {
+    if alpha == 0 {
+        let clear: Option<tauri::utils::config::WindowEffectsConfig> = None;
+        let _ = window.set_effects(clear);
+    } else {
+        let _ = window.set_effects(
+            EffectsBuilder::new()
+                .effect(Effect::Acrylic)
+                .color(Color(0, 0, 0, alpha))
+                .build(),
+        );
+    }
+}
+
+fn backdrop_animation_ms(app: &AppHandle) -> u64 {
+    if app.state::<SettingsHandle>().get().animationsEnabled {
+        HIDE_ANIMATION_MS
+    } else {
+        0
+    }
+}
+
+/// Eases the native acrylic backdrop alpha toward `target` so the blur fades
+/// in and out with the overlay instead of snapping on and off.
+fn animate_backdrop_alpha(app: &AppHandle, target: u8, duration_ms: u64) {
+    let Some(window) = main_window(app) else {
+        return;
+    };
+    let (start_alpha, generation) = {
+        let handle = app.state::<OverlayHandle>();
+        let mut state = handle.lock();
+        state.backdrop_generation = state.backdrop_generation.wrapping_add(1);
+        (state.backdrop_alpha, state.backdrop_generation)
+    };
+
+    if duration_ms == 0 || start_alpha == target {
+        {
+            let handle = app.state::<OverlayHandle>();
+            let mut state = handle.lock();
+            if state.backdrop_generation == generation {
+                state.backdrop_alpha = target;
+            }
+        }
+        apply_backdrop_alpha(&window, target);
+        return;
+    }
+
+    let app_handle = app.clone();
+    std::thread::spawn(move || {
+        let start = Instant::now();
+        let duration = Duration::from_millis(duration_ms.max(1));
+        loop {
+            let t = (start.elapsed().as_secs_f64() / duration.as_secs_f64()).min(1.0);
+            let eased = 1.0 - (1.0 - t).powi(3);
+            let alpha = (start_alpha as f64 + (target as f64 - start_alpha as f64) * eased)
+                .round()
+                .clamp(0.0, 255.0) as u8;
+            let stale = {
+                let handle = app_handle.state::<OverlayHandle>();
+                let mut state = handle.lock();
+                if state.backdrop_generation != generation {
+                    true
+                } else {
+                    state.backdrop_alpha = alpha;
+                    false
+                }
+            };
+            if stale {
+                return;
+            }
+            if let Some(window) = main_window(&app_handle) {
+                apply_backdrop_alpha(&window, alpha);
+            }
+            if t >= 1.0 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(BACKDROP_FRAME_MS));
+        }
+    });
 }
 
 pub fn apply_overlay_bounds(window: &WebviewWindow) -> Result<(), String> {
@@ -147,6 +240,7 @@ pub fn show_overlay(app: &AppHandle) {
     let _ = window.set_focus();
     let _ = window.set_ignore_cursor_events(false);
 
+    animate_backdrop_alpha(app, BACKDROP_ACRYLIC_ALPHA, backdrop_animation_ms(app));
     send_show_to_renderer(app);
 }
 
@@ -165,6 +259,8 @@ fn hide_overlay_now_inner(app: &AppHandle, force: bool, expected_generation: Opt
         }
         state.overlay_visible = false;
         state.pending_show = false;
+        state.backdrop_generation = state.backdrop_generation.wrapping_add(1);
+        state.backdrop_alpha = 0;
         if state.awaiting_response && !force {
             true
         } else {
@@ -172,6 +268,7 @@ fn hide_overlay_now_inner(app: &AppHandle, force: bool, expected_generation: Opt
             false
         }
     };
+    apply_backdrop_alpha(&window, 0);
 
     if awaiting {
         let _ = enter_notification_standby(app);
@@ -191,10 +288,17 @@ pub fn hide_overlay_now(app: &AppHandle, force: bool) {
 /// animation, so a hotkey press during that window re-opens instead of
 /// asking an already-hiding overlay to hide again.
 pub fn begin_hide_overlay(app: &AppHandle) {
-    let handle = app.state::<OverlayHandle>();
-    let mut state = handle.lock();
-    state.overlay_visible = false;
-    state.pending_show = false;
+    let was_visible = {
+        let handle = app.state::<OverlayHandle>();
+        let mut state = handle.lock();
+        let was_visible = state.overlay_visible;
+        state.overlay_visible = false;
+        state.pending_show = false;
+        was_visible
+    };
+    if was_visible {
+        animate_backdrop_alpha(app, 0, backdrop_animation_ms(app));
+    }
 }
 
 pub fn hide_overlay(app: &AppHandle) {
@@ -206,8 +310,10 @@ pub fn hide_overlay(app: &AppHandle) {
         state.visibility_generation = state.visibility_generation.wrapping_add(1);
         state.visibility_generation
     };
+    let animation_ms = backdrop_animation_ms(app);
+    animate_backdrop_alpha(app, 0, animation_ms);
     let _ = send_hide_intent_to_renderer(app);
-    let delay_ms = if app.state::<SettingsHandle>().get().animationsEnabled {
+    let delay_ms = if animation_ms > 0 {
         HIDE_ANIMATION_MS + 40
     } else {
         0
