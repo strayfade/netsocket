@@ -11,6 +11,7 @@
 /extensions/overlay/node_modules
 /extensions/overlay/dist
 /extensions/overlay/src-tauri/target
+/extensions/overlay/target
 frontend/public/nodes/constructNodes.js
 /extensions/overlay-cpp/Debug
 /extensions/overlay-cpp/netsocket/Debug
