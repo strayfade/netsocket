@@ -104,6 +104,65 @@ fn ping_payload(device_id: &str) -> serde_json::Value {
     }
 }
 
+fn redirect_target_url(
+    current_url: &str,
+    response: &tokio_tungstenite::tungstenite::http::Response<Option<Vec<u8>>>,
+) -> Option<String> {
+    let status = response.status().as_u16();
+    if !matches!(status, 301 | 302 | 303 | 307 | 308) {
+        return None;
+    }
+    let location = response.headers().get("location")?.to_str().ok()?;
+    let mut target = url::Url::parse(current_url).ok()?.join(location).ok()?;
+    let scheme = match target.scheme() {
+        "https" => "wss",
+        "http" => "ws",
+        "ws" => "ws",
+        "wss" => "wss",
+        _ => return None,
+    };
+    target.set_scheme(scheme).ok()?;
+    Some(target.to_string())
+}
+
+async fn connect_with_redirects(
+    url: &str,
+    secret: &str,
+) -> Result<
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
+    String,
+> {
+    const MAX_REDIRECTS: usize = 4;
+    let mut current_url = url.to_string();
+    for attempt in 0..=MAX_REDIRECTS {
+        let mut request = current_url
+            .as_str()
+            .into_client_request()
+            .map_err(|error| error.to_string())?;
+        // Legacy shared-secret fallback (optional). Preferred path is device pairing.
+        if !secret.trim().is_empty() {
+            if let Ok(header_value) = HeaderValue::from_str(secret) {
+                request.headers_mut().insert("x-socket-auth", header_value);
+            }
+        }
+        match connect_async(request).await {
+            Ok((stream, _)) => return Ok(stream),
+            Err(error) => {
+                if attempt < MAX_REDIRECTS {
+                    if let tokio_tungstenite::tungstenite::Error::Http(response) = &error {
+                        if let Some(next_url) = redirect_target_url(&current_url, response) {
+                            current_url = next_url;
+                            continue;
+                        }
+                    }
+                }
+                return Err(error.to_string());
+            }
+        }
+    }
+    Err("Too many WebSocket redirects.".to_string())
+}
+
 async fn send_app_message(
     write: &mut futures_util::stream::SplitSink<
         tokio_tungstenite::WebSocketStream<
@@ -195,14 +254,14 @@ async fn ws_loop(
             continue;
         };
 
-        let mut request = match url.as_str().into_client_request() {
-            Ok(request) => request,
+        let ws_stream = match connect_with_redirects(&url, &secret).await {
+            Ok(stream) => stream,
             Err(error) => {
                 update_connection(
                     &connection,
                     false,
                     false,
-                    &error.to_string(),
+                    &error,
                     &url,
                     &profile,
                     "",
@@ -211,33 +270,6 @@ async fn ws_loop(
                 tokio::time::sleep(std::time::Duration::from_millis(RECONNECT_DELAY_MS)).await;
                 continue;
             }
-        };
-
-        // Legacy shared-secret fallback (optional). Preferred path is device pairing.
-        if !secret.trim().is_empty() {
-            if let Ok(header_value) = HeaderValue::from_str(&secret) {
-                request.headers_mut().insert("x-socket-auth", header_value);
-            }
-        }
-
-        let connect_result = connect_async(request).await;
-        let Ok((ws_stream, _)) = connect_result else {
-            let error = connect_result
-                .err()
-                .map(|e| e.to_string())
-                .unwrap_or_default();
-            update_connection(
-                &connection,
-                false,
-                false,
-                &error,
-                &url,
-                &profile,
-                "",
-                &app,
-            );
-            tokio::time::sleep(std::time::Duration::from_millis(RECONNECT_DELAY_MS)).await;
-            continue;
         };
 
         update_connection(
@@ -766,5 +798,43 @@ fn handle_incoming_message(
         }
     } else {
         emit_to_renderer(app, "overlay:server-message", parsed.clone());
+    }
+}
+
+
+#[cfg(test)]
+mod redirect_tests {
+    use super::*;
+
+    fn response(status: u16, location: Option<&str>) -> tokio_tungstenite::tungstenite::http::Response<Option<Vec<u8>>> {
+        let mut builder = tokio_tungstenite::tungstenite::http::Response::builder().status(status);
+        if let Some(location) = location {
+            builder = builder.header("location", location);
+        }
+        builder.body(None).unwrap()
+    }
+
+    #[test]
+    fn http_to_https_redirect_upgrades_to_wss() {
+        let r = response(301, Some("https://netsocket.stfd.cc/"));
+        assert_eq!(
+            redirect_target_url("ws://netsocket.stfd.cc/", &r).as_deref(),
+            Some("wss://netsocket.stfd.cc/")
+        );
+    }
+
+    #[test]
+    fn relative_redirect_keeps_scheme() {
+        let r = response(302, Some("/other"));
+        assert_eq!(
+            redirect_target_url("wss://host.example/a/b", &r).as_deref(),
+            Some("wss://host.example/other")
+        );
+    }
+
+    #[test]
+    fn non_redirect_response_is_ignored() {
+        let r = response(401, Some("https://elsewhere.example/"));
+        assert_eq!(redirect_target_url("ws://host.example/", &r), None);
     }
 }
