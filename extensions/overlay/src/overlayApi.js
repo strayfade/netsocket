@@ -56,11 +56,10 @@ export const overlayApi = {
   paletteFiles: (query) => invoke("palette_files", { query }),
   paletteWindows: () => invoke("palette_windows"),
   paletteExecute: (payload) => invoke("palette_execute", { payload }),
-  paletteHistoryGet: () => invoke("palette_history_get"),
   setEscapeDismiss: (enabled) => invoke("overlay_set_escape_dismiss", { enabled }),
   clearAwaiting: () => invoke("overlay_clear_awaiting"),
   setIgnoreMouse: (ignore) => invoke("overlay_set_ignore_mouse", { ignore }),
-  paletteHistoryRecord: (entry) => invoke("palette_history_record", { entry }),
+  beginHide: () => invoke("overlay_begin_hide"),
   notifyReady: () => invoke("overlay_notify_ready"),
   bindOverlayEvents,
 };

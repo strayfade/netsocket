@@ -1,15 +1,8 @@
-import { toHistoryEntry } from "./history.js";
-
 export async function runPaletteAction(result, deps) {
   const action = result?.action || {};
-  const record = () => {
-    const entry = toHistoryEntry(result, deps.query);
-    if (entry) deps.record?.(entry);
-  };
 
   if (action.type === "slash") {
     deps.runSlash?.(action.name);
-    record();
     return;
   }
 
@@ -26,7 +19,6 @@ export async function runPaletteAction(result, deps) {
   if (action.type === "copy") {
     await deps.writeClipboard?.(action.text ?? result.title);
     deps.notice?.("Copied");
-    record();
     await deps.hide?.();
     return;
   }
@@ -34,7 +26,6 @@ export async function runPaletteAction(result, deps) {
   if (action.type === "open") {
     await deps.hide?.();
     await deps.openExternal?.(action.url);
-    record();
     return;
   }
 
@@ -51,7 +42,6 @@ export async function runPaletteAction(result, deps) {
         deps.notice?.(response.error || "Action failed");
         return;
       }
-      record();
     } catch (error) {
       deps.notice?.(error?.message || String(error));
     }

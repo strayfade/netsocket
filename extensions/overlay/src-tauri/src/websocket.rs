@@ -754,7 +754,7 @@ fn apply_remote_clipboard(app: &AppHandle, settings: &SettingsHandle, parsed: &s
     let device_id = data
         .and_then(|value| value.get("deviceId"))
         .and_then(|value| value.as_str());
-    if !alert_targets_device(&current.deviceId, device_id) {
+    if !alert_targets_device(&current.deviceId, device_id, false) {
         return;
     }
     if let Err(error) = crate::clipboard::write_content(app, content) {

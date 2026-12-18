@@ -7,6 +7,7 @@ export function createSlashCommands({ openSettings, openOtp, openHistory, clearP
   return [
     {
       name: "/settings",
+      aliases: ["/config", "/prefs"],
       description: "Open overlay settings",
       run: () => {
         openSettings();
@@ -15,6 +16,7 @@ export function createSlashCommands({ openSettings, openOtp, openHistory, clearP
     },
     {
       name: "/otp",
+      aliases: ["/auth", "/codes"],
       description: "Show authenticator OTP codes",
       run: () => {
         openOtp();
@@ -23,6 +25,7 @@ export function createSlashCommands({ openSettings, openOtp, openHistory, clearP
     },
     {
       name: "/history",
+      aliases: ["/alerts"],
       description: "Show recent received alerts",
       run: () => {
         openHistory();
@@ -31,6 +34,7 @@ export function createSlashCommands({ openSettings, openOtp, openHistory, clearP
     },
     {
       name: "/clear",
+      aliases: ["/cls", "/reset"],
       description: "Close all response panels and reset the command position",
       run: () => {
         clearPanels();
@@ -39,6 +43,7 @@ export function createSlashCommands({ openSettings, openOtp, openHistory, clearP
     },
     {
       name: "/cancel",
+      aliases: ["/stop"],
       description: "Stop the running query",
       run: () => {
         cancelQuery();
@@ -48,12 +53,20 @@ export function createSlashCommands({ openSettings, openOtp, openHistory, clearP
   ];
 }
 
+function commandNames(command) {
+  const names = [command.name];
+  if (Array.isArray(command.aliases)) {
+    for (const alias of command.aliases) names.push(alias);
+  }
+  return names.map((name) => String(name).toLowerCase());
+}
+
 export function matchSlashCommand(text, commands) {
   const trimmed = String(text || "").trim();
   if (!trimmed.startsWith("/")) return null;
 
   const token = trimmed.split(/\s+/)[0].toLowerCase();
-  return commands.find((command) => command.name.toLowerCase() === token) || null;
+  return commands.find((command) => commandNames(command).includes(token)) || null;
 }
 
 export function suggestSlashCommands(text, commands) {
@@ -61,7 +74,9 @@ export function suggestSlashCommands(text, commands) {
   if (!raw.startsWith("/") || /\s/.test(raw)) return [];
 
   const token = raw.toLowerCase();
-  return commands.filter((command) => command.name.toLowerCase().startsWith(token));
+  return commands.filter((command) =>
+    commandNames(command).some((name) => name.startsWith(token))
+  );
 }
 
 export function unknownSlashHelp(commands) {

@@ -2,17 +2,16 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { evaluateExpression } from "../extensions/overlay/src/palette/calculator.js";
 import { clearCurrencyCache, currencyResult } from "../extensions/overlay/src/palette/currency.js";
-import { remember } from "../extensions/overlay/src/palette/history.js";
 import { rankPalette } from "../extensions/overlay/src/palette/rank.js";
 import { convertExpression } from "../extensions/overlay/src/palette/units.js";
 import { sha256Hex } from "../extensions/overlay/src/palette/values.js";
 import { webSearchUrl } from "../extensions/overlay/src/palette/web.js";
 
 const slashCommands = [
-  { name: "/settings", description: "Open overlay settings" },
+  { name: "/settings", aliases: ["/config"], description: "Open overlay settings" },
   { name: "/otp", description: "Show authenticator OTP codes" },
   { name: "/history", description: "Show recent received alerts" },
-  { name: "/clear", description: "Close all response panels" },
+  { name: "/clear", aliases: ["/cls"], description: "Close all response panels" },
   { name: "/cancel", description: "Stop the running query" },
 ];
 
@@ -64,6 +63,11 @@ test("slash commands still match", () => {
   const exact = rankPalette({ query: "/otp", slashCommands });
   assert.equal(exact.results[exact.index].action.type, "slash");
   assert.equal(exact.results[exact.index].action.name, "/otp");
+
+  const alias = rankPalette({ query: "/cls", slashCommands });
+  assert.equal(alias.results[0].title, "/clear");
+  assert.equal(alias.results[alias.index].action.type, "slash");
+  assert.equal(alias.results[alias.index].action.name, "/clear");
 });
 
 test("destructive system actions ask for a second enter", () => {
@@ -75,22 +79,10 @@ test("destructive system actions ask for a second enter", () => {
   assert.equal(ranked.results[ranked.index].id, row.id);
 });
 
-test("an empty query shows recent local actions", () => {
-  const ranked = rankPalette({
-    query: "",
-    history: [
-      {
-        title: "Notepad",
-        subtitle: "Application",
-        category: "Apps",
-        action: { type: "invoke", invoke: "launch-app", target: "C:\\notepad.lnk" },
-        query: "notepad",
-        at: 1,
-      },
-    ],
-  });
-  assert.equal(ranked.results[0].category, "Recent");
-  assert.equal(ranked.results[0].title, "Notepad");
+test("an empty query shows no command results", () => {
+  const ranked = rankPalette({ query: "" });
+  assert.deepEqual(ranked.results, []);
+  assert.equal(ranked.index, -1);
 });
 
 test("a unique app name is the direct result", () => {
@@ -133,31 +125,4 @@ test("sha256 matches the empty and abc vectors", async () => {
     await sha256Hex("abc"),
     "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
   );
-});
-
-test("history keeps the newest copy and caps at 50", () => {
-  let history = [];
-  for (let index = 0; index < 55; index += 1) {
-    history = remember(history, {
-      title: `Item ${index}`,
-      subtitle: "",
-      category: "Value",
-      action: { type: "copy", text: String(index) },
-      query: String(index),
-      at: index,
-    });
-  }
-  assert.equal(history.length, 50);
-  assert.equal(history[0].title, "Item 54");
-  history = remember(history, {
-    title: "Item 54",
-    subtitle: "again",
-    category: "Value",
-    action: { type: "copy", text: "54" },
-    query: "54",
-    at: 99,
-  });
-  assert.equal(history.length, 50);
-  assert.equal(history.filter((entry) => entry.title === "Item 54").length, 1);
-  assert.equal(history[0].at, 99);
 });

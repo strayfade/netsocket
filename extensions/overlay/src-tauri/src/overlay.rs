@@ -20,6 +20,8 @@ pub struct OverlayState {
     pub hotkey_suppress_until: i64,
     /// Plain Escape dismisses the top-right alert while this is set.
     pub escape_dismiss_armed: bool,
+    /// Bumped on each show/hide request so stale delayed hides can abort.
+    pub visibility_generation: u64,
 }
 
 impl Default for OverlayState {
@@ -35,6 +37,7 @@ impl Default for OverlayState {
             hotkey_capture_target: "hotkey".to_string(),
             hotkey_suppress_until: 0,
             escape_dismiss_armed: false,
+            visibility_generation: 0,
         }
     }
 }
@@ -131,6 +134,7 @@ pub fn show_overlay(app: &AppHandle) {
         let mut state = handle.lock();
         state.overlay_visible = true;
         state.notification_mode = false;
+        state.visibility_generation = state.visibility_generation.wrapping_add(1);
         if !state.renderer_ready {
             state.pending_show = true;
         }
@@ -146,7 +150,7 @@ pub fn show_overlay(app: &AppHandle) {
     send_show_to_renderer(app);
 }
 
-pub fn hide_overlay_now(app: &AppHandle, force: bool) {
+fn hide_overlay_now_inner(app: &AppHandle, force: bool, expected_generation: Option<u64>) {
     let Some(window) = main_window(app) else {
         return;
     };
@@ -154,6 +158,11 @@ pub fn hide_overlay_now(app: &AppHandle, force: bool) {
     let awaiting = {
         let handle = app.state::<OverlayHandle>();
         let mut state = handle.lock();
+        if let Some(generation) = expected_generation {
+            if state.visibility_generation != generation || state.overlay_visible {
+                return;
+            }
+        }
         state.overlay_visible = false;
         state.pending_show = false;
         if state.awaiting_response && !force {
@@ -174,13 +183,29 @@ pub fn hide_overlay_now(app: &AppHandle, force: bool) {
     restore_previous_focus();
 }
 
+pub fn hide_overlay_now(app: &AppHandle, force: bool) {
+    hide_overlay_now_inner(app, force, None);
+}
+
+/// Marks the overlay as closing as soon as the renderer starts its hide
+/// animation, so a hotkey press during that window re-opens instead of
+/// asking an already-hiding overlay to hide again.
+pub fn begin_hide_overlay(app: &AppHandle) {
+    let handle = app.state::<OverlayHandle>();
+    let mut state = handle.lock();
+    state.overlay_visible = false;
+    state.pending_show = false;
+}
+
 pub fn hide_overlay(app: &AppHandle) {
-    {
+    let generation = {
         let handle = app.state::<OverlayHandle>();
         let mut state = handle.lock();
         state.overlay_visible = false;
         state.pending_show = false;
-    }
+        state.visibility_generation = state.visibility_generation.wrapping_add(1);
+        state.visibility_generation
+    };
     let _ = send_hide_intent_to_renderer(app);
     let delay_ms = if app.state::<SettingsHandle>().get().animationsEnabled {
         HIDE_ANIMATION_MS + 40
@@ -192,7 +217,7 @@ pub fn hide_overlay(app: &AppHandle) {
         if delay_ms > 0 {
             tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
         }
-        hide_overlay_now(&app_handle, false);
+        hide_overlay_now_inner(&app_handle, false, Some(generation));
     });
 }
 

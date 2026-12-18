@@ -4,7 +4,7 @@ version = "1.0.0"
 description = "Spotlight-style desktop overlay for netsocket"
 authors = ["netsocket"]
 edition = "2021"
-rust-version = "1.77.2"
+rust-version = "1.92"
 
 [lib]
 name = "app_lib"

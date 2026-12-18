@@ -12,7 +12,6 @@ import {
 import { runPaletteAction } from "./palette/actions.js";
 import { evaluateExpression } from "./palette/calculator.js";
 import { collectAsyncResults } from "./palette/asyncResults.js";
-import { readLocalHistory, remember, writeLocalHistory } from "./palette/history.js";
 import { rankPalette } from "./palette/rank.js";
 import { isModeQuery } from "./palette/score.js";
 import { normalizeSearchEngine } from "./palette/web.js";
@@ -79,6 +78,7 @@ const fallbackApi = {
   setEscapeDismiss: async () => ({ ok: true }),
   clearAwaiting: async () => ({ ok: true }),
   setIgnoreMouse: async () => ({ ok: true }),
+  beginHide: async () => ({ ok: true }),
   openExternal: async () => ({ ok: true }),
   notifyReady: () => {},
   getOverlayVisible: async () => false,
@@ -89,8 +89,6 @@ const fallbackApi = {
   paletteFiles: async () => [],
   paletteWindows: async () => [],
   paletteExecute: async () => ({ ok: false, error: "Palette actions need the desktop app." }),
-  paletteHistoryGet: async () => readLocalHistory(),
-  paletteHistoryRecord: async (entry) => writeLocalHistory(remember(readLocalHistory(), entry)),
 };
 
 const api =
@@ -223,6 +221,7 @@ export default function App() {
   });
 
   const closeTimeoutRef = useRef(null);
+  const showTimeoutRef = useRef(null);
   const queryRef = useRef(null);
   const phaseRef = useRef("hidden");
   const pendingConversationRef = useRef(null);
@@ -573,15 +572,15 @@ export default function App() {
   const [paletteWindows, setPaletteWindows] = useState([]);
   const [paletteFiles, setPaletteFiles] = useState([]);
   const [paletteExtras, setPaletteExtras] = useState([]);
-  const [paletteHistory, setPaletteHistory] = useState([]);
   const [confirmId, setConfirmId] = useState(null);
+  const suggestListRef = useRef(null);
+  const [suggestListHeight, setSuggestListHeight] = useState(0);
 
   const preview = useMemo(
     () =>
       rankPalette({
         query,
         searchEngine: settings.searchEngine,
-        history: paletteHistory,
         apps: paletteApps,
         windows: paletteWindows,
         files: paletteFiles,
@@ -591,7 +590,6 @@ export default function App() {
     [
       query,
       settings.searchEngine,
-      paletteHistory,
       paletteApps,
       paletteWindows,
       paletteFiles,
@@ -628,15 +626,13 @@ export default function App() {
     if (phase !== "shown" && phase !== "showing") return undefined;
     let cancelled = false;
     (async () => {
-      const [snapshot, openWindows, history] = await Promise.all([
+      const [snapshot, openWindows] = await Promise.all([
         api.paletteRefresh?.().catch(() => null),
         api.paletteWindows?.().catch(() => null),
-        api.paletteHistoryGet?.().catch(() => null),
       ]);
       if (cancelled) return;
       if (Array.isArray(snapshot?.apps)) setPaletteApps(snapshot.apps);
       if (Array.isArray(openWindows)) setPaletteWindows(openWindows);
-      if (Array.isArray(history)) setPaletteHistory(history);
     })();
     return () => {
       cancelled = true;
@@ -684,6 +680,20 @@ export default function App() {
     });
   }, [suggestOpen, activeSuggestionIndex, pinnedSuggestions]);
 
+  useEffect(() => {
+    const el = suggestListRef.current;
+    if (!el) {
+      setSuggestListHeight(0);
+      return undefined;
+    }
+    const measure = () => setSuggestListHeight(el.offsetHeight);
+    measure();
+    if (typeof ResizeObserver === "undefined") return undefined;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [pinnedSuggestions]);
+
   const dismissFlyIn = async () => {
     const current = flyInRef.current;
     if (!current || current.phase === "leaving") return;
@@ -730,14 +740,26 @@ export default function App() {
     phaseRef.current = phase;
   }, [phase]);
 
+  const clearShowTimeout = () => {
+    if (showTimeoutRef.current) {
+      clearTimeout(showTimeoutRef.current);
+      showTimeoutRef.current = null;
+    }
+  };
+
   const startClose = useCallback(async () => {
     if (phaseRef.current === "hidden" || phaseRef.current === "hiding") return;
+    phaseRef.current = "hiding";
+    clearShowTimeout();
+    api.beginHide?.();
     closeAllPanels();
     setPhase("hiding");
     closeTimeoutRef.current = setTimeout(async () => {
+      closeTimeoutRef.current = null;
       setCapturingHotkeyTarget(null);
       setOtpNotice("");
       setSaveNotice("");
+      phaseRef.current = "hidden";
       setPhase("hidden");
       await api.hideNow();
     }, motionMs(HIDE_ANIMATION_MS));
@@ -748,17 +770,36 @@ export default function App() {
       clearTimeout(closeTimeoutRef.current);
       closeTimeoutRef.current = null;
     }
+    clearShowTimeout();
+    for (const timeoutId of leaveTimeoutsRef.current.values()) {
+      clearTimeout(timeoutId);
+    }
+    leaveTimeoutsRef.current.clear();
+    setPanels((prev) =>
+      prev.some((panel) => panel.phase === "leaving")
+        ? prev.map((panel) =>
+            panel.phase === "leaving"
+              ? { ...panel, phase: "shown", exitRect: undefined }
+              : panel
+          )
+        : prev
+    );
     flyInShowIdRef.current += 1;
     flyInRef.current = null;
     clearFlyInTimeouts();
     setFlyIn(null);
+    phaseRef.current = "showing";
     setPhase("showing");
     setSendError("");
     setOtpNotice("");
     api.getConnectionState?.().then((state) => {
       if (state) setConnection((prev) => ({ ...prev, ...state }));
     });
-    setTimeout(() => setPhase("shown"), 16);
+    showTimeoutRef.current = setTimeout(() => {
+      showTimeoutRef.current = null;
+      phaseRef.current = "shown";
+      setPhase("shown");
+    }, 16);
   }, []);
 
   const syncInteractiveState = useCallback(async () => {
@@ -879,6 +920,7 @@ export default function App() {
     return () => {
       cancelled = true;
       if (closeTimeoutRef.current) clearTimeout(closeTimeoutRef.current);
+      if (showTimeoutRef.current) clearTimeout(showTimeoutRef.current);
       clearResponseTimeout();
       clearFlyInTimeouts();
       unbindEvents();
@@ -1088,15 +1130,6 @@ export default function App() {
       hide: async () => {
         await api.hideNow?.();
         await startClose();
-      },
-      record: async (entry) => {
-        setPaletteHistory((prev) => remember(prev, entry));
-        try {
-          const saved = await api.paletteHistoryRecord?.(entry);
-          if (Array.isArray(saved)) setPaletteHistory(saved);
-        } catch {
-          // The in-memory list is already updated.
-        }
       },
     });
   };
@@ -1556,12 +1589,14 @@ export default function App() {
                 </div>
                 <div
                   className={`command-suggest-slot ${suggestOpen ? "is-open" : ""}`}
+                  style={{ height: suggestOpen ? suggestListHeight : 0 }}
                   aria-hidden={suggestOpen ? undefined : true}
                   inert={!suggestOpen ? "" : undefined}
                 >
                   <div className="command-suggest-clip">
                     {pinnedSuggestions.length ? (
                       <ul
+                        ref={suggestListRef}
                         id="command-suggest"
                         className="command-suggest modern-scrollbar"
                         role="listbox"

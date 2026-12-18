@@ -18,8 +18,8 @@
   --motion: cubic-bezier(0.25, 0.1, 0.25, 1);
   --duration: 180ms;
   --duration-fast: 120ms;
-  --radius-xl: 12px;
-  --radius-lg: 10px;
+  --radius-xl: 24px;
+  --radius-lg: 20px;
   --radius-md: 8px;
 }
 
@@ -636,17 +636,16 @@ body,
 }
 
 .command-suggest-slot {
-  display: grid;
-  grid-template-rows: 0fr;
+  height: 0;
+  overflow: hidden;
   opacity: 0;
   pointer-events: none;
   transition:
-    grid-template-rows var(--duration) var(--motion),
+    height var(--duration) var(--motion),
     opacity var(--duration) var(--motion);
 }
 
 .command-suggest-slot.is-open {
-  grid-template-rows: 1fr;
   opacity: 1;
   pointer-events: auto;
 }
@@ -660,9 +659,9 @@ body,
   display: flex;
   flex-direction: column;
   gap: 2px;
-  max-height: 336px;
-  margin: 8px 0 0;
-  padding: 0;
+  max-height: 344px;
+  margin: 0;
+  padding: 8px 0 0;
   list-style: none;
   overflow-y: auto;
 }

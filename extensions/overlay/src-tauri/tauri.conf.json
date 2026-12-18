@@ -17,6 +17,7 @@
         "width": 800,
         "height": 600,
         "transparent": true,
+        "noRedirectionBitmap": true,
         "decorations": false,
         "alwaysOnTop": true,
         "visible": false,

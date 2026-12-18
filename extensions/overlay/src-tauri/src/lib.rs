@@ -15,8 +15,8 @@ use config::{
 };
 use hotkeys::{apply_autostart, complete_hotkey_capture, hotkey_matches, register_all_hotkeys, start_hotkey_capture};
 use overlay::{
-    enter_notification_standby, hide_overlay_now, main_window, notify_ready, overlay_interactive,
-    set_awaiting_response, OverlayHandle,
+    begin_hide_overlay, enter_notification_standby, hide_overlay_now, main_window, notify_ready,
+    overlay_interactive, set_awaiting_response, OverlayHandle,
 };
 use settings_store::{save_settings, SettingsHandle};
 use tauri::{AppHandle, Emitter, Manager};
@@ -228,6 +228,16 @@ fn clipboard_write_text(app: AppHandle, text: String) -> Result<OkPayload, Strin
 #[tauri::command]
 fn overlay_hide_now(app: AppHandle) -> OkPayload {
     hide_overlay_now(&app, false);
+    OkPayload {
+        ok: true,
+        error: None,
+        conversationId: None,
+    }
+}
+
+#[tauri::command]
+fn overlay_begin_hide(app: AppHandle) -> OkPayload {
+    begin_hide_overlay(&app);
     OkPayload {
         ok: true,
         error: None,
@@ -482,6 +492,7 @@ pub fn run() {
             request_send,
             clipboard_write_text,
             overlay_hide_now,
+            overlay_begin_hide,
             overlay_show_for_notification,
             overlay_hide_notification,
             overlay_set_escape_dismiss,

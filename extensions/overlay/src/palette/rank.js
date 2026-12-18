@@ -2,7 +2,6 @@ import { matchSlashCommand, suggestSlashCommands, unknownSlashHelp } from "../sl
 import { calculatorResult } from "./calculator.js";
 import { currencyPlaceholder } from "./currency.js";
 import { dictionaryPlaceholder } from "./dictionary.js";
-import { historyResults } from "./history.js";
 import { scoreText } from "./score.js";
 import { settingsResults } from "./settingsCatalog.js";
 import { systemResults } from "./system.js";
@@ -224,7 +223,6 @@ function capResults(results) {
 export function rankPalette({
   query = "",
   searchEngine = "google",
-  history = [],
   apps = [],
   windows = [],
   files = [],
@@ -236,8 +234,7 @@ export function rankPalette({
   const trimmed = text.trim();
 
   if (!trimmed) {
-    const results = historyResults(history, "", scoreText);
-    return { results, index: defaultIndex(results) };
+    return { results: [], index: -1 };
   }
 
   if (trimmed.includes("\n")) {
@@ -293,7 +290,6 @@ export function rankPalette({
       ...settingsResults(trimmed, scoreText),
       ...appResults(trimmed, apps),
       ...fileResults(trimmed, files),
-      ...historyResults(history, trimmed, scoreText),
       webSearchResult(trimmed, searchEngine),
       askResult(trimmed),
     ],
